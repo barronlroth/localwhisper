@@ -71,6 +71,14 @@ public enum TranscriptionMode: String, Codable, CaseIterable, Identifiable, Send
         }
     }
 
+    public var shortHint: String {
+        switch self {
+        case .formal: return "Full punctuation"
+        case .casual: return "No trailing period"
+        case .veryCasual: return "Lowercase, no period"
+        }
+    }
+
     public var symbolName: String {
         switch self {
         case .formal: return "sparkles"

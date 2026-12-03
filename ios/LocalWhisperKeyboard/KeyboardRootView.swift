@@ -7,6 +7,7 @@ struct KeyboardRootView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var backspaceTimer: Timer?
+    @State private var showStyleMenu = false
 
     private let coral = Color(red: 0.94, green: 0.33, blue: 0.22)
     private let emerald = Color(red: 0.16, green: 0.76, blue: 0.45)
@@ -56,16 +57,45 @@ struct KeyboardRootView: View {
     private static let letterRow3 = ["z", "x", "c", "v", "b", "n", "m"]
 
     var body: some View {
-        VStack(spacing: 8) {
-            topToolbar
-                .frame(height: 46)
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 8) {
+                topToolbar
+                    .frame(height: 46)
 
-            keyGrid
+                keyGrid
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
+
+            if showStyleMenu {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                            showStyleMenu = false
+                        }
+                    }
+
+                styleDropdownMenu
+                    .padding(.top, 56)
+                    .padding(.trailing, 54)
+                    .transition(
+                        .asymmetric(
+                            insertion: .scale(scale: 0.88, anchor: .topTrailing).combined(with: .opacity),
+                            removal: .scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity)
+                        )
+                    )
+                    .zIndex(20)
+            }
         }
-        .padding(.horizontal, 6)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
         .frame(height: 278)
+        .onChange(of: viewModel.phase) { _, newPhase in
+            if newPhase == .starting || newPhase == .recording || newPhase == .transcribing {
+                showStyleMenu = false
+            }
+        }
     }
 
     // MARK: - Top Toolbar (Wispr Flow style)
@@ -139,9 +169,12 @@ struct KeyboardRootView: View {
                 .disabled(!viewModel.canUndo)
                 .accessibilityLabel("Undo last dictation")
 
-                // Style picker pill ("Formal" / "Casual" / "very casual")
+                // Style picker pill ("Formal" / "Casual" / "very casual") — opens Liquid Glass dropdown
                 Button {
-                    viewModel.cycleMode()
+                    HapticFeedback.keyTap()
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        showStyleMenu.toggle()
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
@@ -152,14 +185,18 @@ struct KeyboardRootView: View {
                             .foregroundStyle(primaryInk)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(secondaryInk)
+                            .rotationEffect(.degrees(showStyleMenu ? 180 : 0))
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 14)
                     .frame(height: 40)
-                    .background(keyFill, in: Capsule())
-                    .shadow(color: keyShadow, radius: 0.5, x: 0, y: 1)
+                    .modifier(LiquidGlassCapsule(fallbackFill: keyFill, fallbackShadow: keyShadow))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Style: \(viewModel.mode.title)")
+                .accessibilityHint("Opens typing style menu")
 
                 recordToggleButton
             }
@@ -348,6 +385,63 @@ struct KeyboardRootView: View {
         case .unreachable: return coral
         case .unknown: return secondaryInk.opacity(0.5)
         }
+    }
+
+    private var styleDropdownMenu: some View {
+        VStack(spacing: 2) {
+            ForEach(Array(TranscriptionMode.allCases.enumerated()), id: \.element.id) { index, style in
+                let isSelected = viewModel.mode == style
+                Button {
+                    viewModel.selectMode(style)
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                        showStyleMenu = false
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: style.symbolName)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(isSelected ? coral : secondaryInk)
+                            .frame(width: 20)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(style.title)
+                                .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(primaryInk)
+                            Text(style.shortHint)
+                                .font(.system(size: 11, weight: .regular))
+                                .foregroundStyle(secondaryInk)
+                        }
+
+                        Spacer(minLength: 6)
+
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(coral)
+                        }
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
+                    .background(
+                        isSelected
+                            ? (colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                            : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if index < TranscriptionMode.allCases.count - 1 {
+                    Divider()
+                        .opacity(0.35)
+                        .padding(.horizontal, 12)
+                }
+            }
+        }
+        .padding(6)
+        .frame(width: 218)
+        .modifier(LiquidGlassCard(cornerRadius: 20, colorScheme: colorScheme))
     }
 
     // MARK: - Key Grid (Numbers & Symbols Primary + #+= + ABC)
@@ -569,6 +663,40 @@ private struct KeyPressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
             .opacity(configuration.isPressed ? 0.72 : 1.0)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+private struct LiquidGlassCapsule: ViewModifier {
+    let fallbackFill: Color
+    let fallbackShadow: Color
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            content
+                .background(fallbackFill, in: Capsule())
+                .shadow(color: fallbackShadow, radius: 0.5, x: 0, y: 1)
+        }
+    }
+}
+
+private struct LiquidGlassCard: ViewModifier {
+    let cornerRadius: CGFloat
+    let colorScheme: ColorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: shape)
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.14), radius: 18, x: 0, y: 8)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 18, x: 0, y: 8)
+        }
     }
 }
 

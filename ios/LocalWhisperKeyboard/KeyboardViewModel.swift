@@ -122,6 +122,12 @@ final class KeyboardViewModel {
         SharedStore.shared.mode = mode
     }
 
+    func selectMode(_ newMode: TranscriptionMode) {
+        HapticFeedback.keyTap()
+        mode = newMode
+        SharedStore.shared.mode = newMode
+    }
+
     func toggleDictation() {
         switch phase {
         case .starting:
