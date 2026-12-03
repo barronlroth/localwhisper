@@ -14,7 +14,7 @@ class DictionaryEntry:
     case_sensitive: bool = False
 
 
-# Hesitation fillers that should be stripped in "clean" / "notes" modes.
+# Hesitation fillers that should be stripped in non-raw modes.
 _FILLER_WORDS = r"(?:um+|uh+|uhm+|erm+|hmm+|mm-?hmm)"
 
 # Leading filler at start of sentence: "Um, let's go" -> "Let's go"
@@ -37,11 +37,31 @@ _ALLOWED_DOUBLES = {"had", "that", "is", "was", "do", "can", "will", "very", "re
 _NEW_PARAGRAPH_RE = re.compile(r"\s*[,.]?\s*\bnew paragraph\b[.,]?\s*", flags=re.IGNORECASE)
 _NEW_LINE_RE = re.compile(r"\s*[,.]?\s*\bnew line\b[.,]?\s*", flags=re.IGNORECASE)
 
+# Spoken punctuation (absorbs stray surrounding punctuation/spaces from ASR)
+_EXCLAMATION_RE = re.compile(
+    r"[ \t]*[.,;:]?[ \t]*\bexclamation\s+(?:point|mark)\b[.,;:]?",
+    flags=re.IGNORECASE,
+)
+_QUESTION_RE = re.compile(
+    r"[ \t]*[.,;:]?[ \t]*\bquestion\s+mark\b[.,;:]?",
+    flags=re.IGNORECASE,
+)
+
+# Always-on spoken bullet cues (safe against everyday phrases like "dodged a bullet" / "bullet train")
+_EXPLICIT_BULLET_RE = re.compile(
+    r"(?:[ \t]*[.,;:]?[ \t]*)\b(?:(?:next|new)\s+bullet(?:\s+point)?|bullet\s+point)\b[ \t]*[:,.-]?[ \t]*",
+    flags=re.IGNORECASE,
+)
+_START_BULLET_RE = re.compile(
+    r"(^|\n|[.!?][ \t]+)bullet\b(?!\s+(?:train|proof|hole|holes|points|journal|belt|wound|wounds|time))\s*[:,.-]?[ \t]*(?=\S)",
+    flags=re.IGNORECASE,
+)
+
 # Punctuation & spacing cleanup
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"[ \t]+([,.;:!?])")
 _DUP_COMMA_RE = re.compile(r",\s*,+")
 _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
-_SENTENCE_START_RE = re.compile(r"(^|[.!?]\s+|\n)([a-z])")
+_SENTENCE_START_RE = re.compile(r"(^|[.!?]\s+|\n|-\s+)([a-z])")
 
 _KEEP_CAPS_FIRST = {"I", "I'm", "I've", "I'll", "I'd"}
 
@@ -65,7 +85,6 @@ def _apply_dictionary(text: str, entries: Iterable[DictionaryEntry]) -> tuple[st
         replacement = entry.replacement
         flags = 0 if entry.case_sensitive else re.IGNORECASE
 
-        # Use word boundaries when the spoken phrase starts/ends with word chars.
         prefix = r"\b" if re.match(r"^\w", spoken) else ""
         suffix = r"\b" if re.search(r"\w$", spoken) else ""
         pattern = re.compile(f"{prefix}{re.escape(spoken)}{suffix}", flags=flags)
@@ -79,9 +98,19 @@ def _apply_dictionary(text: str, entries: Iterable[DictionaryEntry]) -> tuple[st
     return result, protected
 
 
+def _apply_spoken_punctuation(text: str) -> str:
+    out = _EXCLAMATION_RE.sub("!", text)
+    out = _QUESTION_RE.sub("?", out)
+    # Collapse accidental duplicates like "!!" -> "!" if ASR already emitted one
+    out = re.sub(r"!\s*!", "!", out)
+    out = re.sub(r"\?\s*\?", "?", out)
+    # Ensure a space after ! or ? when followed directly by a word
+    out = re.sub(r"([!?])([A-Za-z0-9])", r"\1 \2", out)
+    return out
+
+
 def _remove_fillers(text: str) -> str:
     out = text
-    # Strip leading fillers repeatedly ("Um, uh, so...")
     for _ in range(4):
         nxt = _LEADING_FILLER_RE.sub(r"\1", out)
         if nxt == out:
@@ -91,7 +120,6 @@ def _remove_fillers(text: str) -> str:
     out = _DUP_COMMA_RE.sub(",", out)
     out = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", out)
     out = _MULTI_SPACE_RE.sub(" ", out).strip()
-    # Fix stray leading comma/punctuation left after stripping a leading filler
     out = re.sub(r"^[,;:\s]+", "", out)
     return out
 
@@ -106,16 +134,19 @@ def _collapse_stutters(text: str) -> str:
     return _STUTTER_RE.sub(_replace, text)
 
 
-def _format_notes(text: str) -> str:
-    """Convert spoken 'bullet ...' / 'next bullet ...' into clean markdown dashes."""
-    out = re.sub(r"\s*(?:next\s+)?bullet(?:\s+point)?\s*[:,-]?\s*", "\n- ", text, flags=re.IGNORECASE)
-    out = out.strip()
-    if out.startswith("- "):
+def _format_bullets(text: str) -> str:
+    """Convert unambiguous spoken bullet cues ('bullet point', 'next bullet', or
+    sentence-initial 'bullet ...') into clean '- ' markdown lines without touching
+    normal phrases like 'dodged a bullet' or 'bullet train'.
+    """
+    out = _EXPLICIT_BULLET_RE.sub("\n- ", text)
+    out = _START_BULLET_RE.sub(
+        lambda m: ("\n- " if m.group(1).strip() else f"{m.group(1)}- "),
+        out,
+    )
+    if "\n- " in out or out.startswith("- "):
         lines = [line.strip() for line in out.splitlines() if line.strip()]
-        out = "\n".join(
-            f"- {line[2:][0].upper() + line[2:][1:]}" if line.startswith("- ") and len(line) > 2 else line
-            for line in lines
-        )
+        out = "\n".join(lines)
     return out
 
 
@@ -139,7 +170,6 @@ def _apply_context_awareness(
     ctx = context_before
     trimmed_ctx = ctx.rstrip(" \t")
 
-    # Determine if cursor is mid-sentence (preceded by non-terminal text)
     if trimmed_ctx:
         last_non_space = trimmed_ctx[-1]
         is_mid_sentence = last_non_space not in ".!?\n\r([{—–"
@@ -148,8 +178,7 @@ def _apply_context_awareness(
 
     out = text
 
-    # If mid-sentence, lowercase a standard sentence-initial word unless it's protected/acronym/I
-    if is_mid_sentence and out and not preserve_lowercase:
+    if is_mid_sentence and out and not preserve_lowercase and not out.startswith("- "):
         m = re.match(r"^([A-Za-z']+)(.*)", out, flags=re.DOTALL)
         if m:
             first_word, rest = m.group(1), m.group(2)
@@ -164,7 +193,6 @@ def _apply_context_awareness(
             ):
                 out = first_word[0].lower() + first_word[1:] + rest
 
-    # Smart leading space if cursor is right against an existing word/punctuation
     if smart_spacing and ctx and not ctx[-1].isspace() and ctx[-1] not in "([{\"'\u201c\u2018/":
         if not out[0].isspace() and out[0] not in ".,!?;:)]}\"'":
             out = " " + out
@@ -175,7 +203,7 @@ def _apply_context_awareness(
 def clean_transcript(
     raw_text: str,
     *,
-    mode: str = "clean",
+    mode: str = "formal",
     dictionary: Iterable[DictionaryEntry] | None = None,
     context_before: str | None = None,
     smart_spacing: bool = True,
@@ -183,33 +211,34 @@ def clean_transcript(
     """Clean and format a raw Parakeet transcription for direct insertion into iOS text fields.
 
     Supported modes:
-    - ``clean``: full punctuation & capitalization, filler/stutter cleanup, dictionary.
+    - ``formal`` (alias ``clean``, ``notes``): full punctuation & capitalization, filler/stutter
+      cleanup, spoken punctuation & bullets, personal dictionary.
     - ``casual``: natural capitalization & commas, drops trailing period.
     - ``very_casual``: all lowercase (keeps natural commas), drops trailing period.
-    - ``notes``: spoken bullet list formatting.
-    - ``raw``: verbatim Parakeet output.
+    - ``raw``: verbatim Parakeet output (plus dictionary & optional smart spacing).
     """
     text = (raw_text or "").strip()
     if not text:
         return ""
 
-    normalized_mode = (mode or "clean").lower().strip().replace(" ", "_").replace("-", "_")
+    normalized_mode = (mode or "formal").lower().strip().replace(" ", "_").replace("-", "_")
+    if normalized_mode in {"clean", "notes"}:
+        normalized_mode = "formal"
+
     protected_words: set[str] = set()
     dict_list = list(dictionary) if dictionary else []
 
     if normalized_mode != "raw":
         text = _NEW_PARAGRAPH_RE.sub("\n\n", text)
         text = _NEW_LINE_RE.sub("\n", text)
+        text = _apply_spoken_punctuation(text)
         text = _remove_fillers(text)
         text = _collapse_stutters(text)
-        if normalized_mode == "notes":
-            text = _format_notes(text)
-        # Re-capitalize sentence starts after filler removal
+        text = _format_bullets(text)
+        # Re-capitalize sentence & bullet starts after cleanup
         text = _SENTENCE_START_RE.sub(lambda m: m.group(1) + m.group(2).upper(), text)
 
     if normalized_mode == "very_casual":
-        # Apply case-insensitive dictionary replacements first so spelling is corrected,
-        # then lowercase everything, then re-apply explicitly case-sensitive entries.
         ci_entries = [e for e in dict_list if not e.case_sensitive]
         cs_entries = [e for e in dict_list if e.case_sensitive]
         if ci_entries:
@@ -226,7 +255,6 @@ def clean_transcript(
 
     text = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", text)
     text = _MULTI_SPACE_RE.sub(" ", text)
-    # Preserve intentional newlines while trimming outer horizontal whitespace
     text = "\n".join(line.strip() for line in text.splitlines()).strip()
 
     if normalized_mode != "raw" or smart_spacing:

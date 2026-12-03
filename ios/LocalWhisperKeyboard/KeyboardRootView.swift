@@ -135,7 +135,7 @@ struct KeyboardRootView: View {
                 .disabled(!viewModel.canUndo)
                 .accessibilityLabel("Undo last dictation")
 
-                // Style picker pill ("Clean" / "Casual" / "very casual" / "Notes" / "Raw")
+                // Style picker pill ("Formal" / "Casual" / "very casual")
                 Button {
                     viewModel.cycleMode()
                 } label: {

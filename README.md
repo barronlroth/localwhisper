@@ -8,7 +8,7 @@ A private, self-hosted, Wispr Flow–style iOS dictation keyboard backed by **NV
 
 - **No app-switching in the keyboard** — records directly inside the custom iOS keyboard extension using the invisible `WKWebView` + `getUserMedia` workaround (with a 1s heartbeat / ~3s dead-man's switch so the microphone always shuts off cleanly if iOS suspends the extension).
 - **Sub-250ms local transcription on Apple Silicon** — preloads and keeps `parakeet-tdt-0.6b-v3` warm in unified RAM on your Mac (periodic idle keep-warm prevents overnight macOS swap-out), streams 16 kHz PCM over WebSocket while you talk, and decodes WAV/PCM directly without spawning `ffmpeg`.
-- **Wispr Flow–style UX & cleanup** — Numbers & Symbols primary keyboard (`123`, `#+=`, `ABC`), live top-bar waveform, typing styles (`Clean`, `Casual`, `very casual`, `Notes`, `Raw`), filler-word removal, cursor-context capitalization & spacing, Mac-hosted personal dictionary synced across all your devices (iPhone/iPad), searchable history, and 1-tap Undo.
+- **Wispr Flow–style UX & cleanup** — Numbers & Symbols primary keyboard (`123`, `#+=`, `ABC`), live top-bar waveform, typing styles (`Formal`, `Casual`, `very casual`), always-on spoken bullets & punctuation (`question mark`, `exclamation point`), filler-word removal, cursor-context capitalization & spacing, Mac-hosted personal dictionary synced across all your devices (iPhone/iPad), searchable history, and 1-tap Undo.
 - **Private by default** — server binds to `127.0.0.1` and is exposed strictly to your Tailnet over HTTPS via `tailscale serve` (optional Bearer token supported).
 
 ## Architecture

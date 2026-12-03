@@ -84,12 +84,45 @@ def test_context_protects_dictionary_brand_casing_mid_sentence() -> None:
     assert cleaned == " Tailscale handles the HTTPS tunnel."
 
 
-def test_spoken_line_breaks_and_notes_mode() -> None:
-    cleaned = clean_transcript(
-        "bullet buy milk next bullet call mom",
-        mode="notes",
+def test_spoken_bullets_work_in_all_styles_and_avoid_false_positives() -> None:
+    # Always-on bullets in formal (and legacy notes alias)
+    assert (
+        clean_transcript("bullet buy milk next bullet call mom", mode="formal")
+        == "- Buy milk\n- Call mom"
     )
-    assert cleaned == "- Buy milk\n- Call mom"
+    assert (
+        clean_transcript("Bullet point finish slides. Bullet point email Alex.", mode="very_casual")
+        == "- finish slides\n- email alex"
+    )
+    # Everyday uses of the word "bullet" must NOT be converted
+    assert (
+        clean_transcript("I dodged a bullet on that deal.", mode="formal")
+        == "I dodged a bullet on that deal."
+    )
+    assert (
+        clean_transcript("We took the bullet train to Kyoto.", mode="casual")
+        == "We took the bullet train to Kyoto"
+    )
+
+
+def test_spoken_punctuation_across_styles() -> None:
+    assert (
+        clean_transcript("That's awesome exclamation point.", mode="formal")
+        == "That's awesome!"
+    )
+    assert (
+        clean_transcript("Are you coming. Question mark.", mode="casual")
+        == "Are you coming?"
+    )
+    assert (
+        clean_transcript("Wait, really question mark. Let's go exclamation mark.", mode="very_casual")
+        == "wait, really? let's go!"
+    )
+    # Legacy "clean" mode aliases to "formal"
+    assert (
+        clean_transcript("Um, hello exclamation point.", mode="clean")
+        == "Hello!"
+    )
 
 
 def test_very_casual_keeps_commas_lowercases_and_drops_trailing_period() -> None:

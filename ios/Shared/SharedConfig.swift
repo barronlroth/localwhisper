@@ -30,51 +30,60 @@ public enum AppGroup {
 }
 
 public enum TranscriptionMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case clean
+    case formal
     case casual
     case veryCasual = "very_casual"
-    case notes
-    case raw
 
     public var id: String { rawValue }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        self = Self.fromLegacyRawValue(raw)
+    }
+
+    public static func fromLegacyRawValue(_ raw: String) -> TranscriptionMode {
+        switch raw.lowercased() {
+        case "formal", "clean", "notes", "raw":
+            return .formal
+        case "casual":
+            return .casual
+        case "very_casual", "verycasual":
+            return .veryCasual
+        default:
+            return .formal
+        }
+    }
+
     public var title: String {
         switch self {
-        case .clean: return "Clean"
+        case .formal: return "Formal"
         case .casual: return "Casual"
         case .veryCasual: return "very casual"
-        case .notes: return "Notes"
-        case .raw: return "Raw"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .clean: return "Standard punctuation & casing, removes filler words"
+        case .formal: return "Full punctuation & casing, removes fillers, supports bullets"
         case .casual: return "Natural casing & commas, drops trailing period"
         case .veryCasual: return "All lowercase, keeps natural commas, no trailing period"
-        case .notes: return "Turns spoken bullets into crisp lists"
-        case .raw: return "Exact verbatim output from Parakeet"
         }
     }
 
     public var symbolName: String {
         switch self {
-        case .clean: return "sparkles"
+        case .formal: return "sparkles"
         case .casual: return "bubble.left"
         case .veryCasual: return "textformat.abc"
-        case .notes: return "list.bullet"
-        case .raw: return "waveform"
         }
     }
 
     public var next: TranscriptionMode {
         switch self {
-        case .clean: return .casual
+        case .formal: return .casual
         case .casual: return .veryCasual
-        case .veryCasual: return .notes
-        case .notes: return .raw
-        case .raw: return .clean
+        case .veryCasual: return .formal
         }
     }
 }
@@ -232,7 +241,7 @@ public final class SharedStore {
 
         self.serverURL = defaults.string(forKey: Keys.serverURL) ?? AppGroup.defaultServerURL
         self.apiToken = defaults.string(forKey: Keys.apiToken) ?? ""
-        self.mode = TranscriptionMode(rawValue: defaults.string(forKey: Keys.mode) ?? "") ?? .clean
+        self.mode = TranscriptionMode.fromLegacyRawValue(defaults.string(forKey: Keys.mode) ?? "")
         self.useStreamingWebSocket = defaults.object(forKey: Keys.useStreamingWebSocket) as? Bool ?? true
         self.smartSpacing = defaults.object(forKey: Keys.smartSpacing) as? Bool ?? true
         self.enableHaptics = defaults.object(forKey: Keys.enableHaptics) as? Bool ?? true
@@ -271,7 +280,7 @@ public final class SharedStore {
         defaults.synchronize()
         serverURL = defaults.string(forKey: Keys.serverURL) ?? AppGroup.defaultServerURL
         apiToken = defaults.string(forKey: Keys.apiToken) ?? ""
-        mode = TranscriptionMode(rawValue: defaults.string(forKey: Keys.mode) ?? "") ?? .clean
+        mode = TranscriptionMode.fromLegacyRawValue(defaults.string(forKey: Keys.mode) ?? "")
         useStreamingWebSocket = defaults.object(forKey: Keys.useStreamingWebSocket) as? Bool ?? true
         smartSpacing = defaults.object(forKey: Keys.smartSpacing) as? Bool ?? true
         enableHaptics = defaults.object(forKey: Keys.enableHaptics) as? Bool ?? true
