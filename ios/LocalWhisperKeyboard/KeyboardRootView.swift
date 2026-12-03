@@ -92,7 +92,11 @@ struct KeyboardRootView: View {
 
             // Center / Right cluster adapts smoothly to state
             switch viewModel.phase {
-            case .starting, .recording:
+            case .starting:
+                startingMicPill
+                recordToggleButton
+
+            case .recording:
                 recordingPill
                 recordToggleButton
 
@@ -193,25 +197,28 @@ struct KeyboardRootView: View {
     }
 
     private var recordToggleButton: some View {
-        Button {
+        let isLiveRecording = viewModel.phase == .recording
+        let isBusy = viewModel.phase == .starting || viewModel.phase == .transcribing
+
+        return Button {
             viewModel.toggleDictation()
         } label: {
             ZStack {
                 Circle()
-                    .fill(viewModel.isActivelyRecording ? coral : recordIdleFill)
+                    .fill(isLiveRecording ? coral : (viewModel.phase == .starting ? modifierFill : recordIdleFill))
                     .frame(width: 42, height: 42)
                     .shadow(
-                        color: viewModel.isActivelyRecording ? coral.opacity(0.38) : keyShadow,
-                        radius: viewModel.isActivelyRecording ? 6 : 1,
+                        color: isLiveRecording ? coral.opacity(0.38) : keyShadow,
+                        radius: isLiveRecording ? 6 : 1,
                         x: 0,
                         y: 1
                     )
 
-                if viewModel.phase == .transcribing {
+                if isBusy {
                     ProgressView()
-                        .tint(recordIdleIcon)
+                        .tint(viewModel.phase == .starting ? primaryInk : recordIdleIcon)
                         .scaleEffect(0.85)
-                } else if viewModel.isActivelyRecording {
+                } else if isLiveRecording {
                     RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                         .fill(Color.white)
                         .frame(width: 14, height: 14)
@@ -224,7 +231,24 @@ struct KeyboardRootView: View {
         }
         .buttonStyle(.plain)
         .disabled(viewModel.phase == .transcribing)
-        .accessibilityLabel(viewModel.isActivelyRecording ? "Stop dictation" : "Start dictation")
+        .accessibilityLabel(isLiveRecording ? "Stop dictation" : (viewModel.phase == .starting ? "Starting microphone" : "Start dictation"))
+    }
+
+    private var startingMicPill: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .scaleEffect(0.75)
+                .tint(secondaryInk)
+            Text("Starting mic…")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(secondaryInk)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .frame(maxWidth: .infinity)
+        .background(keyFill, in: Capsule())
+        .shadow(color: keyShadow, radius: 0.5, x: 0, y: 1)
     }
 
     private var recordingPill: some View {
@@ -240,11 +264,11 @@ struct KeyboardRootView: View {
                 spacing: 2.5,
                 minHeight: 4,
                 maxHeight: 22,
-                isPulsing: viewModel.phase == .starting
+                isPulsing: false
             )
             .frame(maxWidth: .infinity)
 
-            Text(viewModel.phase == .starting ? "…" : formattedElapsed)
+            Text(formattedElapsed)
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(secondaryInk)
@@ -253,7 +277,7 @@ struct KeyboardRootView: View {
         .frame(height: 40)
         .frame(maxWidth: .infinity)
         .background(keyFill, in: Capsule())
-        .overlay(Capsule().stroke(coral.opacity(0.4), lineWidth: 1))
+        .overlay(Capsule().stroke(coral.opacity(0.45), lineWidth: 1.2))
     }
 
     private var transcribingPill: some View {

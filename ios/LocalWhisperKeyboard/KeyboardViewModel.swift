@@ -124,7 +124,9 @@ final class KeyboardViewModel {
 
     func toggleDictation() {
         switch phase {
-        case .starting, .recording:
+        case .starting:
+            cancelRecording()
+        case .recording:
             stopAndTranscribe()
         case .transcribing:
             break
@@ -152,11 +154,13 @@ final class KeyboardViewModel {
         let token = UUID()
         activeRecordingToken = token
         elapsedSeconds = 0
-        recordingStartedAt = Date()
-        rawLevelHistory = Array(repeating: 0.12, count: 18)
+        recordingStartedAt = nil
+        rawLevelHistory = Array(repeating: 0.08, count: 18)
         waveformLevels = rawLevelHistory
         phase = .starting
-        HapticFeedback.startListening()
+        // Light tap acknowledgement only; the real "start speaking" haptic fires
+        // once the first live audio buffer actually arrives in onRecordingLive.
+        HapticFeedback.keyTap()
 
         let context = onContextBeforeCursor?().map { String($0.suffix(80)) }
         let localOverrides = SharedStore.shared.dictionaryHasUnsyncedChanges ? SharedStore.shared.dictionary : []
@@ -176,7 +180,6 @@ final class KeyboardViewModel {
         }
 
         recorder.startRecording()
-        startElapsedTimer()
     }
 
     func stopAndTranscribe() {
@@ -434,6 +437,9 @@ final class KeyboardViewModel {
             guard let self else { return }
             if self.phase == .starting {
                 self.phase = .recording
+                self.recordingStartedAt = Date()
+                self.startElapsedTimer()
+                HapticFeedback.startListening()
             }
         }
 
@@ -441,6 +447,9 @@ final class KeyboardViewModel {
             guard let self else { return }
             if self.phase == .starting {
                 self.phase = .recording
+                self.recordingStartedAt = Date()
+                self.startElapsedTimer()
+                HapticFeedback.startListening()
             }
             self.pushAudioLevel(CGFloat(level))
             if let session = self.streamSession {

@@ -155,6 +155,7 @@ public final class WebViewAudioRecorder: NSObject {
     public func teardown() {
         cancelRecording()
         if let wv = webView {
+            wv.evaluateJavaScript("window.__pfTeardown && window.__pfTeardown()", completionHandler: nil)
             wv.configuration.userContentController.removeScriptMessageHandler(forName: Self.bridgeHandlerName)
             wv.navigationDelegate = nil
             wv.uiDelegate = nil
@@ -297,7 +298,7 @@ public final class WebViewAudioRecorder: NSObject {
     <script>
     (function() {
       const TARGET_SR = 16000;
-      const BUFFER_SIZE = 4096;
+      const BUFFER_SIZE = 2048;
       const WATCHDOG_MS = 3200;
 
       let stream = null;
@@ -357,7 +358,7 @@ public final class WebViewAudioRecorder: NSObject {
         return out.subarray(0, outIdx);
       }
 
-      function cleanup(reason) {
+      function cleanup(reason, closeContext) {
         running = false;
         if (watchdog) {
           clearInterval(watchdog);
@@ -371,17 +372,28 @@ public final class WebViewAudioRecorder: NSObject {
             stream.getTracks().forEach(t => t.stop());
           }
         } catch (e) {}
-        try {
-          if (audioCtx && audioCtx.state !== "closed") {
-            audioCtx.close();
-          }
-        } catch (e) {}
+
+        if (closeContext) {
+          try {
+            if (audioCtx && audioCtx.state !== "closed") {
+              audioCtx.close();
+            }
+          } catch (e) {}
+          audioCtx = null;
+        } else {
+          // Suspend instead of closing so subsequent taps skip AudioContext creation overhead
+          // while still releasing the hardware audio thread cleanly for background media.
+          try {
+            if (audioCtx && audioCtx.state === "running") {
+              audioCtx.suspend();
+            }
+          } catch (e) {}
+        }
 
         processor = null;
         source = null;
         muteGain = null;
         stream = null;
-        audioCtx = null;
         phase = 0;
         prevSample = 0;
 
@@ -390,16 +402,41 @@ public final class WebViewAudioRecorder: NSObject {
         }
       }
 
+      async function acquireAudioContext() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (audioCtx && audioCtx.state !== "closed") {
+          try {
+            if (audioCtx.state !== "running") {
+              await audioCtx.resume();
+            }
+            if (audioCtx.state === "running") {
+              return audioCtx;
+            }
+          } catch (e) {}
+          try { audioCtx.close(); } catch (e) {}
+          audioCtx = null;
+        }
+        audioCtx = new AudioCtx();
+        if (audioCtx.state !== "running") {
+          await audioCtx.resume();
+        }
+        return audioCtx;
+      }
+
       window.__pfPing = function() {
         lastPing = Date.now();
       };
 
       window.__pfStop = function(reason) {
-        cleanup(reason || "stop");
+        cleanup(reason || "stop", false);
+      };
+
+      window.__pfTeardown = function() {
+        cleanup(null, true);
       };
 
       window.__pfStart = async function(rid) {
-        cleanup(null);
+        cleanup(null, false);
         activeRid = rid;
         lastPing = Date.now();
 
@@ -409,25 +446,28 @@ public final class WebViewAudioRecorder: NSObject {
         }
 
         try {
+          // Disable WebRTC call DSP (echoCancellation/noiseSuppression/AGC) so iOS CoreAudio
+          // uses fast RemoteIO instead of slow VoiceProcessingIO.
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
               channelCount: 1,
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false
             },
             video: false
           });
 
           if (activeRid !== rid) {
-            cleanup("superseded");
+            cleanup("superseded", false);
             return;
           }
 
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          audioCtx = new AudioCtx();
-          if (audioCtx.state === "suspended") {
-            await audioCtx.resume();
+          audioCtx = await acquireAudioContext();
+
+          if (activeRid !== rid) {
+            cleanup("superseded", false);
+            return;
           }
 
           source = audioCtx.createMediaStreamSource(stream);
@@ -444,7 +484,7 @@ public final class WebViewAudioRecorder: NSObject {
 
           watchdog = setInterval(function() {
             if (running && (Date.now() - lastPing) > WATCHDOG_MS) {
-              cleanup("watchdog");
+              cleanup("watchdog", false);
             }
           }, 500);
 
@@ -474,7 +514,7 @@ public final class WebViewAudioRecorder: NSObject {
           processor.connect(muteGain);
           muteGain.connect(audioCtx.destination);
         } catch (err) {
-          cleanup(null);
+          cleanup(null, true);
           post({
             type: "error",
             rid: rid,
